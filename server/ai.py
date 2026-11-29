@@ -177,7 +177,7 @@ def _price_lines(campaign: bool = False) -> str:
             f"- Podcast montajı (1 saatlıq epizod): {money.fmt(money.EDITING)}. Montajlı çəkilişdə podcastdan Reels: "
             f"hər biri {money.fmt(money.REEL)}.\n"
             f"- Reels paketi (kampaniya): 1 saat studiyada çəkiliş və {money.CAMPAIGN_REELS} hazır Reels, montaj daxil "
-            f"{money.fmt(money.REELS_PACK['studio'])}. Sizin məkanda: çəkiliş + 5 Reels {money.fmt(money.REELS_PACK['onsite'])}.\n"
+            f"{money.fmt(money.CAMPAIGN_REELS_PACK)} (normalda {money.fmt(money.REELS_PACK['studio'])}). Sizin məkanda: çəkiliş + 5 Reels {money.fmt(money.REELS_PACK['onsite'])}.\n"
             f"- Saat paketləri (yalnız studiyada, montaj daxil deyil): {pk}.")
     return (
         f"- Studiyada çəkiliş, 1 saat: 1 kamera {money.fmt(s[1])}, 2 kamera {money.fmt(s[2])}, "

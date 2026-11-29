@@ -28,7 +28,8 @@ from sqlalchemy.orm import Session as DB
 import ai
 import alerts
 from ai import AiError
-from crm import autobook, bot, conf, contacts, events, friends, instagram, owner_reply, social_tg, turns, typing_state, voice, youtube
+from crm import (autobook, bot, conf, contacts, events, friends, instagram, outreach, owner_reply, social_tg, turns, typing_state,
+                 voice, youtube)
 from db import SessionLocal, aware, now
 from models import Lead, OwnerReply, SocialItem, WaContact
 
@@ -103,6 +104,8 @@ def _auto_count(db: DB) -> int:
 
 def ig_auto(db: DB, item: SocialItem) -> bool:
     """DM-ə təsdiqsiz cavab: `auto` — hamıya, `new_auto` — yalnız əvvəl bizimlə yazışmayana, `draft` — heç kimə."""
+    if outreach.active(db, "ig", item.thread_id):  # kampaniya mesajının davamı: köhnə müştəriyə də (crm/outreach.py)
+        return True
     mode = (conf.get(db, "ig_dm_mode", "draft") or "").strip().lower()
     if mode == "new_auto":
         return is_new_ig(db, item)
@@ -147,9 +150,29 @@ def _clear_wait(db: DB, thread: str) -> None:
     conf.put(db, f"ig_wait:{thread}"[:64], "")
 
 
+def _ig_outreach(db: DB, item: SocialItem) -> dict | None:
+    """Thread-də bizim son mesajımız siyahıdakı kampaniya mesajıdırsa (sahibkar app-dan yazıb), onun qeydi. İlk dəfə
+    tanınanda söhbət `owner`-dən `bot`-a keçir: köhnə müştəriyə də bot özü cavab verir (crm/outreach.py)."""
+    e = outreach.active(db, "ig", item.thread_id)
+    if e:
+        return e
+    ours = [text for role, text, t in instagram.thread_messages(item.thread_id)
+            if role == "model" and t <= aware(item.created_at)]
+    idx = outreach.find(db, ours[-1]) if ours else None
+    if idx is None:
+        return None
+    outreach.mark(db, "ig", item.thread_id, idx)
+    if ig_mode(db, item.thread_id) == "owner":
+        events.mode_changed(db, events.IG, item.thread_id, "owner", "bot")
+        conf.put(db, _mode_key(item.thread_id), "bot")
+    db.commit()
+    return outreach.entries(db)[idx]
+
+
 def owner_wrote(db: DB, thread: str) -> bool:
     """Sahibkar app-dan yazdı: söhbəti o aparır. True: vəziyyət indi dəyişdi (əvvəl `owner` deyildi)."""
     was = ig_mode(db, thread)
+    outreach.clear(db, "ig", thread)  # kampaniya söhbətini sahibkar özü götürdü: adi qayda
     events.mode_changed(db, events.IG, thread, was, "owner")
     conf.put(db, _mode_key(thread), "owner")
     conf.put(db, f"ig_owner:{thread}"[:64], now().isoformat())  # bundan əvvəlki qaralamalar köhnəlib (ig_turns)
@@ -480,6 +503,8 @@ def _draft(db: DB, item: SocialItem, avoid: str | None) -> str:
                                                           SocialItem.thread_id == item.thread_id,
                                                           SocialItem.status == "sent").limit(1))
         note = DM_NOTE
+        if item.channel == "instagram" and (camp := _ig_outreach(db, item)):  # əl ilə kampaniya mesajının davamı
+            first, note = False, DM_NOTE + outreach.note(camp)
     else:
         first, note = False, COMMENT_NOTE.format(where=WHERE.get(item.channel, ""),
                                                  tail=COMMENT_TAILS.get(item.channel, ""))

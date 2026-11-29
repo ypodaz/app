@@ -10,11 +10,13 @@ from datetime import date, datetime, timedelta
 AZN = 100
 
 # «İlin son fürsəti» kampaniyası (sahibkar, 2026-11-27): son gün daxil olmaqla, Bakı tarixi ilə.
-# Studiyada operatorlu çəkiliş saatı 1 kamera 50, 2 kamera 100, 3 kamera 150 AZN (montaj ayrıca); Reels paketi 150 AZN-ə 10 Reels.
+# Studiyada operatorlu çəkiliş saatı 1 kamera 50, 2 kamera 100, 3 kamera 150 AZN (montaj ayrıca); Reels paketi 100 AZN-ə 5 Reels
+# (sahibkar, 2026-11-29: 10 Reels 150 variantı çıxarıldı, hamıya 5 Reels 100).
 # Kampaniya qiymətinə keşbek yazılmır.
 CAMPAIGN_END = date(2026, 12, 29)
 CAMPAIGN_PER_HOUR = {1: 50 * AZN, 2: 100 * AZN, 3: 150 * AZN}
-CAMPAIGN_REELS = 10
+CAMPAIGN_REELS = 5
+CAMPAIGN_REELS_PACK = 100 * AZN
 
 
 def campaign_active(today: date) -> bool:
@@ -127,13 +129,15 @@ def price(
 ) -> Price:
     """Çəkilişin qiyməti. package_cameras verilirsə, çəkiliş paketdəndir: saatlar paketdən
     çıxılır, yalnız montaj, Reels və əlavə kamera pulla ödənir. discount məbləğdən çıxılır.
-    campaign: studiyada operatorlu çəkilişin saatı CAMPAIGN_PER_HOUR-dan (Reels paketinin qiyməti dəyişmir)."""
+    campaign: studiyada operatorlu çəkilişin saatı CAMPAIGN_PER_HOUR-dan, studiyada Reels paketi CAMPAIGN_REELS_PACK."""
     p = _gross_price(kind=kind, location=location, cameras=cameras, duration_min=duration_min, editing=editing,
                      reels_count=reels_count, package_cameras=package_cameras)
     if campaign:
         if kind == "shoot" and location == "studio" and package_cameras is None and cameras in CAMPAIGN_PER_HOUR:
             p = Price(CAMPAIGN_PER_HOUR[cameras] * duration_min // 60, p.editing, p.reels, p.extra_camera)
-        elif kind != "reels_pack" or location != "studio":
+        elif kind == "reels_pack" and location == "studio":
+            p = Price(CAMPAIGN_REELS_PACK, p.editing, p.reels, p.extra_camera)
+        else:
             raise ValueError("Kampaniya qiyməti yalnız studiyada operatorlu çəkilişə və Reels paketinə aiddir")
     if extras < 0:
         raise ValueError("Əlavə xərc mənfi ola bilməz")

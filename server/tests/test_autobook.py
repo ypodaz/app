@@ -154,11 +154,11 @@ def test_try_hold_messages_and_block(api, crm_env):
         r = hold_it(db)
         assert r["ok"] and len(r["messages"]) == 5
         m = r["messages"]
-        assert m[0] == "Çərşənbə axşamı 24.11 saat 12:00 sizin üçün boşdur 🙏\nReels paketi: 1 saat çəkiliş və 10 hazır Reels, montaj daxil — 150 AZN."  # kampaniya (29.12-dək)
-        assert m[1] == "Rezervasiya üçün 50% ön ödəniş: 75 AZN. Kart məlumatı:" and m[2] == CARD and m[3] == ADDR
+        assert m[0] == "Çərşənbə axşamı 24.11 saat 12:00 sizin üçün boşdur 🙏\nReels paketi: 1 saat çəkiliş və 5 hazır Reels, montaj daxil — 100 AZN."  # kampaniya (29.12-dək)
+        assert m[1] == "Rezervasiya üçün 50% ön ödəniş: 50 AZN. Kart məlumatı:" and m[2] == CARD and m[3] == ADDR
         assert m[4].startswith("Ödənişi etdikdən sonra qəbzi")
         h = r["hold"]
-        assert (h.status, h.deposit, h.total) == ("pending", 7500, 15000)
+        assert (h.status, h.deposit, h.total) == ("pending", 5000, 10000)
         assert db.get(Block, h.block_id).reason == "⏳ Bot rezervi: Test Müştəri"
         assert h.tg_message_id
         hid = h.id
@@ -315,7 +315,7 @@ def test_confirm_after_receipt_creates_shoot_with_deposit(api, crm_env):
         hold = db.get(BookingHold, hold_id)
         s = db.get(Shoot, hold.shoot_id)
         assert hold.status == "confirmed" and hold.block_id is None and db.scalars(select(Block)).all() == []
-        assert (s.kind, s.total, s.deposit_amount, s.source_note, s.prep_min, s.wrap_min) == ("reels_pack", 15000, 7500, "bot", 15, 0)
+        assert (s.kind, s.total, s.deposit_amount, s.source_note, s.prep_min, s.wrap_min) == ("reels_pack", 10000, 5000, "bot", 15, 0)
         assert s.deposit_received_at is not None
         assert db.get(Client, s.client_id).phone == "994500000000"
         lead = db.get(Lead, hold.lead_id)
@@ -332,7 +332,7 @@ def test_confirm_without_receipt_has_no_deposit(api, crm_env):
     bot.handle(conv_id)
     assert callback(api, f"b:{one(BookingHold).id}:c").json()["result"] == "confirmed"
     s = one(Shoot)
-    assert s.deposit_received_at is None and s.deposit_expected == 7500
+    assert s.deposit_received_at is None and s.deposit_expected == 5000
 
 
 def test_confirm_window_closed_notes_on_card(api, crm_env):
@@ -432,7 +432,7 @@ def test_ig_autobook_receipt_and_confirm(api, net, crm_env):
     assert one(BookingHold).status == "receipt"
     assert callback(api, f"b:{hold.id}:c").json()["result"] == "confirmed"
     assert graph_texts(net)[-1].startswith("Rezervasiyanız təsdiqləndi")
-    assert one(Shoot).deposit_amount == 7500
+    assert one(Shoot).deposit_amount == 5000
 
 
 def test_ig_autobook_off_keeps_old_path(api, net, crm_env):

@@ -16,7 +16,8 @@ import alerts
 import money
 import tgtopics
 from ai import WD, AiError
-from crm import autobook, bot_prompt, chat, conf, contacts, customer_card, events, friends, kapso, owner_reply, slots, tg, turns, typing_state, voice
+from crm import (autobook, bot_prompt, chat, conf, contacts, customer_card, events, friends, kapso, outreach, owner_reply, slots,
+                 tg, turns, typing_state, voice)
 from db import SessionLocal, aware, now
 from models import BotDraft, Faq, Lead, LeadEvent, UnansweredQuestion, WaContact, WaConversation, WaMessage
 from views import BAKU
@@ -446,6 +447,28 @@ def skip_reason(db: DB, conv: WaConversation, contact: WaContact) -> str | None:
     return None
 
 
+def _outreach(db: DB, conv: WaConversation) -> dict | None:
+    """Söhbət siyahıdakı kampaniya mesajı ilə açılıbsa (bizim son mesajımız odur), onun qeydi. İlk dəfə tanınanda söhbət
+    `owner`-dən `bot`-a keçir: köhnə müştəriyə də bot özü cavab verir."""
+    e = outreach.active(db, "wa", conv.id)
+    if e:
+        return e
+    last_out = db.scalar(select(WaMessage).where(WaMessage.conversation_id == conv.id, WaMessage.direction == "out",
+                                                 WaMessage.source != "history")
+                         .order_by(WaMessage.created_at.desc(), WaMessage.id.desc()).limit(1))
+    if not last_out or last_out.source not in turns.OWNER_SOURCES:
+        return None
+    idx = outreach.find(db, last_out.text)
+    if idx is None:
+        return None
+    outreach.mark(db, "wa", conv.id, idx)
+    if conv.mode == "owner":
+        events.mode_changed(db, events.WA, conv.id, "owner", "bot")
+        conv.mode = "bot"
+    db.commit()
+    return outreach.entries(db)[idx]
+
+
 def _history(db: DB, conv: WaConversation) -> list[tuple[str, str]]:
     """Kontaktın son köhnə (history) mesajları, sonra bu söhbətin son mesajları; xronoloji."""
     old = db.scalars(select(WaMessage).join(WaConversation, WaConversation.id == WaMessage.conversation_id)
@@ -505,9 +528,12 @@ def _handle(db: DB, conversation_id: int, *, avoid: str | None = None, instructi
         return "receipt"
     if not avoid and last_file and (last_file.text or "").startswith(FILE_LABELS):
         return _file_handoff(db, conv, contact, last_file)
-    first =chat.last_message(db, conv.id, "bot") is None
+    camp = _outreach(db, conv)  # əl ilə göndərilən kampaniya mesajının davamı (crm/outreach.py)
+    first = chat.last_message(db, conv.id, "bot") is None and not camp
     lead = db.get(Lead, conv.lead_id) if conv.lead_id else None
     system = build_system(db, now(), first_message=first, lead=lead, customer=customer_card.build(db, contact))
+    if camp:
+        system += outreach.note(camp)
     if avoid:
         system += (f"\n\nSAHİBKAR ƏVVƏLKİ QARALAMANI BƏYƏNMƏDİ: «{avoid[:1500]}». Müştərinin son mesajına başqa cür "
                    "cavab yaz: fərqli başlanğıc, fərqli yanaşma və ifadələr. Faktlar və qaydalar eyni qalır.")
@@ -656,6 +682,8 @@ def is_new_customer(db: DB, conv: WaConversation, contact: WaContact) -> bool:
 
 def auto_reply(db: DB, conv: WaConversation, contact: WaContact | None = None) -> bool:
     """Bot cavabı təsdiqsiz gedirmi: `auto` — hamıya, `new_auto` — yalnız ilk dəfə yazana, `draft` — heç kimə."""
+    if outreach.active(db, "wa", conv.id):  # kampaniya mesajının davamı: köhnə müştəriyə də (crm/outreach.py)
+        return True
     mode = conf.bot_mode(db)
     if mode == "new_auto":
         return is_new_customer(db, conv, contact or db.get(WaContact, conv.contact_id))

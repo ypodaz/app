@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DB
 
-from crm import chat, conf, events, kapso, owner_reply, tg
+from crm import chat, conf, events, kapso, outreach, owner_reply, tg
 import tgtopics
 from db import SessionLocal, aware, now
 from models import BotDraft, WaContact, WaConversation, WaMessage
@@ -67,6 +67,7 @@ def owner_wrote(db: DB, conv: WaConversation) -> None:
         conv.mode = "owner"
     events.mode_changed(db, events.WA, conv.id, old, conv.mode)
     _clear_wait(db, conv.id)
+    outreach.clear(db, "wa", conv.id)  # kampaniya söhbətini sahibkar özü götürdü: adi qayda
     chat.reject_pending(db, conv.id, "sahibkar özü yazdı")
 
 
