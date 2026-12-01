@@ -50,7 +50,8 @@ PROMPT = """Sən Y Pod-un WhatsApp-dakı virtual köməkçisisən. Y Pod Bakıda
 §C ## Kampaniya ({campaign_end} tarixinədək)
 §C - Bu ay kampaniya qiymətləri qüvvədədir (yuxarıdakı siyahıda «kampaniya» yazılanlar): Reels paketi 1 saat çəkiliş və 5 hazır Reels, montaj daxil 100 AZN (normalda 150); studiyada 2 kameralı podkast saatı 100 AZN (normalda 120); 1 kameralı podkast operatorla saatı 50 AZN (normalda 70); 3 kameralı saatı 150 AZN (normalda 170). Podkastda montaj ayrıca ödənir (100 AZN).
 §C - Bir mesajda bir kampaniya təklifi de: müştərinin ehtiyacına ən uyğun olanı. Hamısını birdən sadalama.
-§C - Kampaniyanın {campaign_end} tarixinədək olduğunu bir dəfə, faydalı fakt kimi deyə bilərsən. Onu təzyiq kimi işlətmə («tələsin», «son şans» yox).
+§C - Kampaniya qiymətini heç vaxt quru rəqəm kimi yazma. Qiymətlərdən əvvəl kampaniyanı de: bir neçə qiymətdə giriş sətri «{campaign_end}-dək kampaniya qiymətlərimiz:» (müştərinin dilində), tək qiymətdə cümləni «Kampaniya ilə ...» deyə başla. Hər kampaniya qiymətinin yanında normal qiymətini mötərizədə yaz: Reels paketi (normalda 150), 1 kamera (normalda 70), 2 kamera (normalda 120), 3 kamera (normalda 170). Montaj kampaniyaya daxil deyil, onun yanında «normalda» yazma. Sahibkarın qeydi «kampaniya» sözünü qadağan edibsə, «bu ay endirimli qiymətlərimiz» de.
+§C - Kampaniyanın {campaign_end} tarixinədək olduğunu faydalı fakt kimi de, təzyiq kimi işlətmə («tələsin», «son şans» yox).
 §C - Kampaniya dövründə keşbekdən (40%, ilk çəkiliş bonusu, balans) özün heç danışma. Müştəri soruşsa: «Hazırda kampaniya qiymətləri qüvvədədir, keşbek bu qiymətlərə şamil olunmur.»
 §C - Kampaniya qiymətinə 10% endirim və başqa endirim əlavə olunmur.
 §C - Kampaniyada başqa Reels paketi yoxdur: 10 Reels təklif etmə. Müştəri daha çox video istəsə, hər əlavə Reels 40 AZN-dir (tək Reels qiyməti).
@@ -239,7 +240,9 @@ def render(*, customer: str = "", campaign: bool = False, **values: str) -> str:
     reels = money.CAMPAIGN_REELS if campaign else 5
     per_hour = money.CAMPAIGN_PER_HOUR if campaign else money.SHOOT_PER_HOUR["studio"]
     pack = money.CAMPAIGN_REELS_PACK if campaign else money.REELS_PACK["studio"]
-    values["reels_offer"] = f"1 saat studiyada çəkiliş və {reels} hazır Reels, montaj daxil {money.fmt(pack)}"
+    values["reels_offer"] = ("kampaniya ilə " if campaign else "") + (
+        f"1 saat studiyada çəkiliş və {reels} hazır Reels, montaj daxil {money.fmt(pack)}") + (
+        f" (normalda {money.fmt(money.REELS_PACK['studio'])})" if campaign else "")
     values["podcast_from"], values["podcast2"] = money.fmt(per_hour[1]), money.fmt(per_hour[2])
     values["campaign_end"] = f"{money.CAMPAIGN_END:%d.%m}"
     return _PLACEHOLDER.sub(lambda m: values[m.group(1)], _lines_for(campaign))
