@@ -226,3 +226,24 @@ def test_no_fallback_for_tools_audio_or_without_key(fallback, monkeypatch):
     with pytest.raises(ai.AiError):
         ai.generate("s", [{"role": "user", "parts": [{"text": "x"}]}])
     assert not any(u.startswith(ai.OPENAI_API) for u, _ in calls)
+
+
+def test_503_falls_back_to_second_gemini_model(monkeypatch):
+    """Əsas model yüklənəndə (503) sorğu ehtiyat Gemini modelinə gedir, alətli sorğular da."""
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test")
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "")
+    monkeypatch.setattr(settings, "GEMINI_MODEL", "main-model")
+    monkeypatch.setattr(settings, "GEMINI_FALLBACK_MODEL", "spare-model")
+    urls = []
+
+    def fake(url, **k):
+        urls.append(url)
+        if "main-model" in url:
+            return type("R", (), {"status_code": 503})()
+        return type("R", (), {"status_code": 200, "json": lambda self: {
+            "candidates": [{"content": {"role": "model", "parts": [{"text": "ok"}]}}]}})()
+
+    monkeypatch.setattr(ai.httpx, "post", fake)
+    out = ai.generate("sys", [{"role": "user", "parts": [{"text": "salam"}]}], tools=[{"name": "x"}])
+    assert ai.text_of(out["content"]) == "ok"
+    assert ["main-model" in u for u in urls] == [True, False]

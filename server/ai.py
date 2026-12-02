@@ -24,6 +24,7 @@ from views import BAKU, baku_today, payment_line
 API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 OPENAI_API = "https://api.openai.com/v1/chat/completions"
 FALLBACK_STATUS = (402, 429, 500, 502, 503, 504)  # balans, limit, Google tərəfində xəta
+RETRY_STATUS = (429, 500, 502, 503, 504)  # model yüklənib: əvvəl ehtiyat Gemini modeli (402 balansdır, kömək etməz)
 log = logging.getLogger("ai")
 MAX_QUESTION = 1000
 WD = ["Bazar ertəsi", "Çərşənbə axşamı", "Çərşənbə", "Cümə axşamı", "Cümə", "Şənbə", "Bazar"]
@@ -87,9 +88,23 @@ def generate(system: str, contents: list[dict], tools: list[dict] | None = None,
         body["generationConfig"]["responseMimeType"] = "application/json"
     if tools:
         body["tools"] = [{"functionDeclarations": tools}]
+    def call(model: str) -> httpx.Response:
+        return httpx.post(API.format(model=model), json=body, timeout=60,
+                          headers={"x-goog-api-key": settings.GEMINI_API_KEY})
+
     try:
-        r = httpx.post(API.format(model=settings.GEMINI_MODEL), json=body, timeout=60,
-                       headers={"x-goog-api-key": settings.GEMINI_API_KEY})
+        try:
+            r = call(settings.GEMINI_MODEL)
+        except httpx.HTTPError:
+            r = None
+        # əsas model yüklənib (503) və ya cavab gəlmədi: eyni sorğu ehtiyat Gemini modelinə (alətlər də işləyir)
+        if (r is None or r.status_code in RETRY_STATUS) and settings.GEMINI_FALLBACK_MODEL \
+                and settings.GEMINI_FALLBACK_MODEL != settings.GEMINI_MODEL:
+            log.warning("Gemini %s (%s): ehtiyat model %s", settings.GEMINI_MODEL,
+                        "əlaqə xətası" if r is None else f"HTTP {r.status_code}", settings.GEMINI_FALLBACK_MODEL)
+            r = call(settings.GEMINI_FALLBACK_MODEL)
+        if r is None:
+            raise httpx.TransportError("Gemini cavab vermədi")
     except httpx.HTTPError as e:
         out = None if tools else _openai(system, contents, max_tokens, json_mode, "əlaqə xətası")
         if out:
