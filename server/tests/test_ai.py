@@ -247,3 +247,24 @@ def test_503_falls_back_to_second_gemini_model(monkeypatch):
     out = ai.generate("sys", [{"role": "user", "parts": [{"text": "salam"}]}], tools=[{"name": "x"}])
     assert ai.text_of(out["content"]) == "ok"
     assert ["main-model" in u for u in urls] == [True, False]
+
+
+def test_primary_timeout_is_short_and_falls_back(monkeypatch):
+    """Əsas model susanda 20 san gözlənilir, sonra ehtiyat Gemini modeli 60 san ilə cavab verir."""
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test")
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "")
+    monkeypatch.setattr(settings, "GEMINI_MODEL", "main-model")
+    monkeypatch.setattr(settings, "GEMINI_FALLBACK_MODEL", "spare-model")
+    calls = []
+
+    def fake(url, timeout=None, **k):
+        calls.append(("main-model" in url, timeout))
+        if "main-model" in url:
+            raise ai.httpx.ReadTimeout("susdu")
+        return type("R", (), {"status_code": 200, "json": lambda self: {
+            "candidates": [{"content": {"role": "model", "parts": [{"text": "ok"}]}}]}})()
+
+    monkeypatch.setattr(ai.httpx, "post", fake)
+    out = ai.generate("sys", [{"role": "user", "parts": [{"text": "salam"}]}])
+    assert ai.text_of(out["content"]) == "ok"
+    assert calls == [(True, ai.PRIMARY_TIMEOUT), (False, 60)] and ai.PRIMARY_TIMEOUT == 20
