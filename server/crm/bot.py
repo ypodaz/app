@@ -52,11 +52,14 @@ NOTE_FIELDS = {"instagram": "Instagram", "found_via": "Haradan tapıb", "referre
 IG_TALK = "Instagram yazışması"  # IG DM-dən lead yarananda müştərinin son mesajları (social_inbox)
 MAX_REGENERATE = tg.MAX_REGENERATE
 # Telegram xəbərində 🔴 ilə başda çıxan səbəblər: sahibkar dərhal geri zəng etsin
-URGENT_REASONS = {"insan_istedi": "müştəri canlı adamla danışmaq istəyir", "sikayet": "şikayət var"}
+URGENT_REASONS = {"insan_istedi": "müştəri canlı adamla danışmaq istəyir", "sikayet": "şikayət var",
+                  "qapida": "müştəri studiyanın qapısındadır"}
+AI_RETRY_FOR = timedelta(hours=12)  # AI dayanıbsa, müştərinin mesajından bu qədər vaxt bot özü yenidən cəhd edir
 ALEYKUM_RE = re.compile(r"[əae]l[eə]y?k[uü]m", re.I)  # «Aleykum salam» dindar tondur, sahibkar istəmir
 # Video və sənədi bot aça bilmir: sabit cavab, söhbət sahibkara keçir (AI çağırılmır). routes/webhooks.MEDIA_LABEL
 FILE_LABELS = ("[video]", "[sənəd]")
-FILE_REPLY = "Mən Y Pod-un virtual köməkçisiyəm, faylı komandamıza ötürürəm, baxıb sizə məlumat verəcəklər 🙏"
+FILE_REPLY = "Faylı komandamıza ötürürəm, baxıb sizə məlumat verəcəklər 🙏"
+INTRO = "Salam! Mən Y Pod-un virtual köməkçisiyəm. "  # yalnız söhbətdə hələ heç kim yazmayıbsa (_is_first)
 PARTNER_REASONS = ("emekdasliq",)  # özünü təqdim edib xidmət/iş təklif edən: qısa təşəkkür, satış yox, söhbət sahibkara
 SILENT_REASONS = ("is",)  # iş yazışması (montaj materialı, mövcud layihə, komanda): bot heç nə yazmır
 
@@ -506,6 +509,33 @@ def route_away(db: DB, conv: WaConversation, contact: WaContact) -> str | None:
     return kind
 
 
+def _is_first(db: DB, conv: WaConversation) -> bool:
+    """Bu söhbətdə müştəriyə hələ nə bot, nə də sahibkar yazıb: bot özünü yalnız onda təqdim edir."""
+    return not db.scalar(select(WaMessage.id).where(WaMessage.conversation_id == conv.id, WaMessage.source.in_(
+        ("bot", *turns.OWNER_SOURCES))).limit(1))
+
+
+def ai_retry_key(conv_id: int | str) -> str:
+    return f"ai_retry:{conv_id}"
+
+
+def _ai_down(db: DB, conv: WaConversation, contact: WaContact, e: AiError, *, retry: bool) -> str:
+    """AI cavab vermədi: bot özü yenidən cəhd edəcək (crm/ai_retry.py), sahibkara bir dəfə xəbər gedir. Vaxt bitibsə
+    və ya bu «Yenidən yaz»dırsa, söhbət sahibkarın cavabını gözləyir."""
+    last_in = chat.last_message(db, conv.id, "customer")
+    again = retry and now() - aware(last_in.created_at) < AI_RETRY_FOR
+    known = conf.get(db, ai_retry_key(conv.id))
+    conf.put(db, ai_retry_key(conv.id), "1" if again else "")
+    if not again and auto_reply(db, conv, contact):
+        turns.to_wait(db, conv, now())
+    db.commit()
+    if not again or not known:
+        what = "bot özü yenidən cəhd edəcək, tələsirsə özünüz yazın" if again else "söhbət sizə keçdi"
+        alerts.notify(f"bot-ai-down:{conv.id}", topic="action",
+                      text=f"AI cavab vermir, {what}. {contact.name} {contact.phone or ''}: {e}\n{chat.panel_link(conv.id)}")
+    return "ai_error"
+
+
 def _handle(db: DB, conversation_id: int, *, avoid: str | None = None, instruction: str | None = None) -> str:
     conv = db.get(WaConversation, conversation_id)
     if not conv:
@@ -529,7 +559,7 @@ def _handle(db: DB, conversation_id: int, *, avoid: str | None = None, instructi
     if not avoid and last_file and (last_file.text or "").startswith(FILE_LABELS):
         return _file_handoff(db, conv, contact, last_file)
     camp = _outreach(db, conv)  # əl ilə göndərilən kampaniya mesajının davamı (crm/outreach.py)
-    first = chat.last_message(db, conv.id, "bot") is None and not camp
+    first = _is_first(db, conv) and not camp
     lead = db.get(Lead, conv.lead_id) if conv.lead_id else None
     system = build_system(db, now(), first_message=first, lead=lead, customer=customer_card.build(db, contact))
     if camp:
@@ -544,11 +574,9 @@ def _handle(db: DB, conversation_id: int, *, avoid: str | None = None, instructi
         with typing_state.generating(f"wa:{conv.id}"):
             res, usage, problem = converse(system, contents_from(_history(db, conv)))
     except AiError as e:
-        conv.mode = "human"
-        db.commit()
-        alerts.notify("bot-ai-down", topic="action", text=f"AI cavab vermir, söhbət sizə keçdi. {contact.name} {contact.phone or ''}: "
-                                     f"{e}\n{chat.panel_link(conv.id)}")
-        return "ai_error"
+        return _ai_down(db, conv, contact, e, retry=not avoid)
+    if conf.get(db, ai_retry_key(conv.id)):
+        conf.put(db, ai_retry_key(conv.id), "")
     ai.count_usage(db, "bot", *usage)
     last_in = chat.last_message(db, conv.id, "customer")
     res = {**res, "customer_short": customer_card.short(db, contact)}  # Telegram qaralama başlığı üçün (model_output)
@@ -632,10 +660,11 @@ def _file_handoff(db: DB, conv: WaConversation, contact: WaContact, last_in: WaM
     (qaralama rejimi) heç nə yazılmır. Hər halda 🔴 mövzusuna xəbər gedir."""
     sent = ""
     if auto_reply(db, conv, contact):
+        text = (INTRO if _is_first(db, conv) else "") + FILE_REPLY
         try:
-            chat.send_bot_reply(db, conv, FILE_REPLY)
-            tg.auto_log(db, conv, FILE_REPLY)
-            sent = FILE_REPLY
+            chat.send_bot_reply(db, conv, text)
+            tg.auto_log(db, conv, text)
+            sent = text
         except kapso.KapsoError as e:
             log.warning("fayl cavabı getmədi (söhbət %s): %s", conv.id, e.message)
         turns.to_wait(db, conv, now())

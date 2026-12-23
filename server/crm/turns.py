@@ -8,7 +8,8 @@ Söhbətin vəziyyəti `WaConversation.mode`-dadır:
             qalanı sahibkarı gözləyir; saat 12:00-da gecədən qalan qaralamalar xatırladılır.
 - `wait`  — bot cavab verə bilmədiyi sualı komandaya ötürüb, sahibkarı gözləyir. Asan suala yenə cavab verir,
             qalanı qaralamadır (avtomatik getmir). 30 dəqiqədən sonra bir xatırlatma (gecə — səhər 08:00-da).
-- `human` — xarici/şəxsi nömrə (route) və ya AI xətası: bot yazmır (köhnə qayda).
+- `human` — xarici/şəxsi nömrə (route): bot yazmır (köhnə qayda).
+AI cavab verməyəndə rejim dəyişmir, bot özü yenidən cəhd edir (crm/ai_retry.py); alınmasa söhbət `wait`-ə keçir.
 Keçidlər: sahibkar yazdı → owner; sahibkar qaralamanı təsdiqlədi → bot; handoff → wait.
 Köhnə müştərilər (`new_auto`-da) bundan asılı deyil: onlara həmişə yalnız qaralama gedir.
 Instagram DM üçün eyni növbə `crm/ig_turns.py`-dədir (rejim `social_inbox.ig_mode`); tick onu da işlədir.
@@ -47,6 +48,8 @@ def plan(conv: WaConversation, res: dict, t: datetime) -> tuple[bool, datetime |
 
 def plan_mode(mode: str, res: dict, t: datetime) -> tuple[bool, datetime | None]:
     """Eyni qayda rejim adı ilə (Instagram DM də işlədir: crm/ig_turns.py)."""
+    if res.get("handoff_reason") == "qapida":  # müştəri qapıda gözləyir: nömrə dərhal getməlidir
+        return True, None
     if mode == "owner":
         if is_night(t):
             return bool(res.get("asan")), None
@@ -194,9 +197,9 @@ def waiting_lines(db: DB) -> list[str]:
 def tick() -> None:
     with SessionLocal() as db:
         t = now()
-        from crm import ig_turns  # dövri import olmasın: ig_turns → social_inbox → bot → turns
+        from crm import ai_retry, ig_turns  # dövri import olmasın: ig_turns → social_inbox → bot → turns
         for fn in (auto_send_due, remind_waiting, noon_reminder, ig_turns.auto_send_due, ig_turns.remind_waiting,
-                   ig_turns.noon_reminder):
+                   ig_turns.noon_reminder, ai_retry.run):
             try:
                 fn(db, t)
             except Exception:  # biri o birini dayandırmasın

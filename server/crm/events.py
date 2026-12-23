@@ -16,7 +16,8 @@ NOTE, SYSTEM = "note", "system"
 # 00 §3.6 (ekranda mətn). Açarlar həm sənəd kodlarını, həm də bot promptunun kodlarını (bot_prompt.py) əhatə edir.
 REASON_LABEL = {
     "rezerv": "Müştəri saat seçdi, təsdiqləyin", "sikayet": "Şikayət edir", "korporativ": "Korporativ sorğu",
-    "endirim": "10%-dən çox endirim istəyir", "movcud_sifaris": "Mövcud sifariş",
+    "endirim": "10%-dən çox endirim istəyir", "qapida": "Müştəri qapıdadır, zəng edin",
+    "movcud_sifaris": "Mövcud sifariş",
     "bilinmir": "Bot cavabı bilmir", "insan": "İnsanla danışmaq istəyir", "insan_istedi": "İnsanla danışmaq istəyir",
     "mexfi": "Məxfi məlumat", "mexfilik": "Məxfi məlumat", "is": "İş yazışması", "is_yazismasi": "İş yazışması",
     "emekdasliq": "Əməkdaşlıq təklifi", "filtr": "Bot cavab yaza bilmədi", "fayl": "Fayl göndərildi", "diger": "Digər",

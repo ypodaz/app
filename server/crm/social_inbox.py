@@ -457,6 +457,14 @@ def draft(item_id: int, avoid: str | None = None) -> str:
 
 
 def _draft(db: DB, item: SocialItem, avoid: str | None) -> str:
+    mo = item.model_output or {}
+    if item.status == "ignored" and mo.get("retry"):  # AI cavab verməmişdi: yenidən cəhd (crm/ai_retry.py)
+        item.model_output = {**mo, "retry": False}
+        if owner_since(db, item.thread_id, item.created_at):  # sahibkar özü cavab yazıb
+            db.commit()
+            return "skip:owner"
+        item.status, item.decided_at = "pending", None
+        db.commit()
     if item.status != "pending":
         return "skip:decided"
     if item.kind == "dm" and friends.is_ig_friend(db, item.thread_id):  # sahibkarın dostu: bot yazmır
@@ -502,6 +510,8 @@ def _draft(db: DB, item: SocialItem, avoid: str | None) -> str:
         first = not db.scalar(select(SocialItem.id).where(SocialItem.channel == item.channel, SocialItem.kind == "dm",
                                                           SocialItem.thread_id == item.thread_id,
                                                           SocialItem.status == "sent").limit(1))
+        if conf.get(db, f"ig_owner:{item.thread_id}"[:64]):  # sahibkar bu söhbətdə artıq yazıb: bot özünü təqdim etmir
+            first = False
         note = DM_NOTE
         if item.channel == "instagram" and (camp := _ig_outreach(db, item)):  # əl ilə kampaniya mesajının davamı
             first, note = False, DM_NOTE + outreach.note(camp)
@@ -517,13 +527,23 @@ def _draft(db: DB, item: SocialItem, avoid: str | None) -> str:
         with typing_state.generating(f"ig:{item.thread_id}"):
             res, usage, problem = bot.converse(system, bot.contents_from(_history(db, item)))
     except AiError as e:
-        item.status, item.model_output, item.decided_at = "ignored", {"error": str(e)[:300], "regen": regen}, now()
+        # DM: bot özü yenidən cəhd edir (crm/ai_retry.py). Komment yox: sahibkar özü yazsa bilinmir, iki açıq cavab olar
+        again = item.kind == "dm" and not avoid and now() - aware(item.created_at) < bot.AI_RETRY_FOR
+        known = "error" in (item.model_output or {})
+        item.status, item.decided_at = "ignored", now()
+        item.model_output = {"error": str(e)[:300], "regen": regen, "retry": again}
         db.commit()
-        alerts.notify(f"social-ai:{item.id}", topic="action", text=f"AI cavab vermədi ({item.channel} {item.kind}), özünüz baxın: "
-                                              f"{item.text[:300]}")
+        if not again or not known:
+            what = "bot özü yenidən cəhd edəcək, tələsirsə özünüz yazın" if again else "özünüz baxın"
+            alerts.notify(f"social-ai:{item.id}", topic="action",
+                          text=f"AI cavab vermədi ({social_tg.title(item)}), {what}: {item.text[:300]}")
         return "ai_error"
     ai.count_usage(db, "bot", *usage)
     reply = "" if problem else res["reply"]
+    if item.kind == "dm" and not avoid and res.get("handoff") and res.get("handoff_reason") == "qapida":
+        alerts.notify(f"ig-door:{item.id}", topic="action", reply_markup=owner_reply.markup(db, "ig", item.thread_id),
+                      text=f"🔴 TƏCİLİ: {bot.URGENT_REASONS['qapida']}, dərhal yazın və ya zəng edin\n"
+                           f"{social_tg.title(item)}\nMüştəri: {item.text[:300]}")
     item.model_output = {**res, "problem": problem, "regen": regen, **({"from_id": from_id} if from_id else {})}
     if item.kind == "dm" and not avoid:
         bot.note_gap(db, None, {**res, "handoff": True, "handoff_reason": "filtr"} if problem else res, item.text,

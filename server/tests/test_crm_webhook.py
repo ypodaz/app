@@ -235,8 +235,8 @@ def test_webhook_returns_200_even_if_gemini_fails(api, crm_env):
     from ai import AiError
     crm_env.gemini(AiError("AI cavab vermədi"))
     assert post_kapso(api, received("w1")).status_code == 200  # bot fonda işləyir və xətanı özü tutur
-    assert rows(WaConversation)[0].mode == "human"
-    assert any(k == "bot-ai-down" for k, _ in crm_env.alerts)
+    assert rows(WaConversation)[0].mode == "bot"
+    assert any(k.startswith("bot-ai-down:") for k, _ in crm_env.alerts)
 
 
 def test_bad_batch_item_does_not_fail_whole_batch(api, handled, monkeypatch):

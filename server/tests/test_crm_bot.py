@@ -262,19 +262,19 @@ def test_check_filter_unit():
 
 # --- Gemini xətası ---
 
-def test_gemini_error_hands_conversation_to_human(api, crm_env):
+def test_gemini_error_alerts_and_keeps_bot(api, crm_env):  # yenidən cəhd: test_ai_retry.py
     _, conv_id = mk_conv()
     crm_env.gemini(AiError("AI cavab vermədi"))
     assert bot.handle(conv_id) == "ai_error"
-    assert one(WaConversation).mode == "human" and count(BotDraft) == 0
+    assert one(WaConversation).mode == "bot" and count(BotDraft) == 0
     (key, text), = crm_env.alerts
-    assert key == "bot-ai-down" and "AI cavab vermir, söhbət sizə keçdi" in text
+    assert key == f"bot-ai-down:{conv_id}" and "bot özü yenidən cəhd edəcək" in text
 
 
 def test_unparseable_twice_counts_as_ai_error(api, crm_env):
     _, conv_id = mk_conv()
     crm_env.gemini("salam, bu JSON deyil", "yenə deyil")
-    assert bot.handle(conv_id) == "ai_error" and one(WaConversation).mode == "human"
+    assert bot.handle(conv_id) == "ai_error" and one(WaConversation).mode == "bot"
 
 
 # --- lead ---
@@ -999,7 +999,7 @@ def test_file_auto_mode_fixed_reply_and_handoff_without_ai(api, crm_env, label):
     assert bot.handle(conv_id) == "handoff:fayl"
     assert crm_env.gemini_calls == []
     (_, body), = crm_env.kapso()
-    assert body["text"]["body"] == bot.FILE_REPLY and "virtual köməkçi" in bot.FILE_REPLY
+    assert body["text"]["body"] == bot.INTRO + bot.FILE_REPLY  # ilk mesajda özünü təqdim edir
     assert one(WaConversation).mode == "wait"
     (key, text), = crm_env.alerts
     assert text.startswith("📎 Fayl göndərildi") and "sizin cavabınızı gözləyir" in text and "#inbox/" in text
