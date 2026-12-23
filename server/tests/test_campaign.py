@@ -10,7 +10,7 @@ import money  # noqa: E402
 from crm import autobook, bot_prompt  # noqa: E402
 
 A = money.AZN
-LAST, AFTER = date(2026, 12, 29), date(2026, 12, 30)
+LAST, AFTER = date(2026, 12, 22), date(2026, 12, 23)
 
 
 @pytest.fixture
@@ -61,9 +61,10 @@ def test_bot_prompt_by_campaign():
     kw = dict(prices="P", faqs="F", free_slots="S", now="N", first_message="bəli", lead="L")
     on, off = bot_prompt.render(campaign=True, **kw), bot_prompt.render(campaign=False, **kw)
     assert "§" not in on and "§" not in off
-    assert "## Kampaniya (29.12 tarixinədək)" in on and "Kampaniya" not in off
+    assert "## Kampaniya (22.12 tarixinədək)" in on and "Kampaniya" not in off
     assert "10 hazır Reels" not in on and "10 hazır Reels" not in off
-    assert "40% keşbek" not in on and "40% keşbek" in off
+    assert "40% keşbek" not in on and "40%-i" not in off and "40% keşbek" not in off  # keşbek mövzusu bağlanıb (23.12)
+    assert "Keşbekdən özün danışma" in off and "Dekabra özəl qiymətlər (kampaniya) bitib" in off
     assert "5 hazır Reels, montaj daxil 150" not in on and "5 hazır Reels, montaj daxil 150" in off
     assert "5 hazır Reels, montaj daxil 100" in on
 

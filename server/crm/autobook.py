@@ -73,9 +73,11 @@ def quote(booking: dict, lead: Lead | None, today: date | None = None) -> dict |
 
 
 def _hold_campaign(hold: BookingHold) -> bool:
-    """Təsdiq anında kampaniya hələ davam edirsə, bot rezervi kampaniya qiyməti ilə yazılır (quote ilə eyni şərt)."""
-    fits = hold.kind == "reels_pack" or (hold.kind == "shoot" and hold.cameras in money.CAMPAIGN_PER_HOUR)
-    return fits and money.campaign_active(datetime.now(BAKU).date())
+    """Saat tutulanda müştəriyə kampaniya qiyməti deyilibsə, çəkiliş də həmin qiymətlə yazılır (kampaniya sonra bitsə də)."""
+    if hold.kind != "reels_pack" and not (hold.kind == "shoot" and hold.cameras in money.CAMPAIGN_PER_HOUR):
+        return False
+    return hold.total == money.price(kind=hold.kind, location="studio", cameras=hold.cameras, duration_min=hold.duration_min,
+                                     editing=hold.editing, campaign=True).total
 
 
 def check(db: DB, start: datetime, duration_min: int, today: date, ignore_block: int | None = None,
@@ -421,7 +423,7 @@ def handle_callback(db: DB, cq: dict) -> str:
         s = booking.create_shoot(db, None, client_id=client.id, starts_at=aware(hold.starts_at), duration_min=hold.duration_min,
                                  kind=hold.kind, tag=hold.tag, location="studio", cameras=hold.cameras, editing=hold.editing,
                                  reels_count=hold.reels_count, source_note="bot", prep_min=15, wrap_min=0,
-                                 campaign=_hold_campaign(hold))
+                                 campaign=_hold_campaign(hold), campaign_held=True)
         if paid:
             booking.receive_deposit(db, None, s, hold.deposit)
     except booking.Rejected as e:

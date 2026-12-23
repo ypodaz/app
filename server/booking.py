@@ -198,8 +198,10 @@ def create_shoot(db: DB, admin_id: int | None, *, client_id: int, starts_at: dat
                  package_id: int | None = None, cashback_use: int = 0, address: str | None = None,
                  title: str | None = None, note: str | None = None, source_note: str | None = None,
                  discount: int = 0, discount_note: str | None = None, prep_min: int = 15,
-                 wrap_min: int = 0, extras: list[dict] = (), cover_count: int = 0, campaign: bool = False) -> Shoot:
-    if campaign and not money.campaign_active(_baku_date(now())):
+                 wrap_min: int = 0, extras: list[dict] = (), cover_count: int = 0, campaign: bool = False,
+                 campaign_held: bool = False) -> Shoot:
+    """campaign_held: saat kampaniyada tutulub və qiymət müştəriyə deyilib, kampaniya bitsə də həmin qiymət qalır."""
+    if campaign and not campaign_held and not money.campaign_active(_baku_date(now())):
         raise Rejected("Kampaniya bitib")
     client = _lock_client(db, client_id)
     if not client:

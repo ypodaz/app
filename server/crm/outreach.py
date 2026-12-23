@@ -8,13 +8,17 @@ Söhbətdə bizim son mesajımız siyahıdakı mətnlərdən biridirsə:
 - sistem təlimatına göndərilən mətn, təklif və qeyd əlavə olunur,
 - söhbət `bot` rejiminə keçir və cavab köhnə müştəriyə də təsdiqsiz gedir (açar `outreach:wa:<conv>` / `outreach:ig:<thread>`).
 Sahibkar sonra özü yazsa, adi qayda qayıdır: rejim `owner`, açar silinir.
+Kampaniya bitəndə (money.CAMPAIGN_END) siyahı sönür: bot köhnə təklifi irəli sürmür, adi qayda işləyir.
 """
 import json
 import re
 
 from sqlalchemy.orm import Session as DB
 
+import money
 from crm import conf
+from db import aware, now
+from views import BAKU
 
 LIST_KEY = "outreach:list"
 PREFIX = 60  # müqayisə olunan hərf sayı (WhatsApp Web sətir sonlarını və boşluqları dəyişə bilər)
@@ -25,6 +29,8 @@ def _norm(text: str) -> str:
 
 
 def entries(db: DB) -> list[dict]:
+    if not money.campaign_active(aware(now()).astimezone(BAKU).date()):
+        return []
     try:
         data = json.loads(conf.get(db, LIST_KEY) or "[]")
     except ValueError:

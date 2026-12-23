@@ -11,6 +11,7 @@ import pytest  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 
 import booking  # noqa: E402
+import money  # noqa: E402
 from crm import autobook, bot, calendar_ics, conf  # noqa: E402
 from db import SessionLocal, now  # noqa: E402
 from models import BookingHold, Block, Client, Lead, OwnerReply, Shoot, SocialItem, Subscription, WaConversation, WaMessage  # noqa: E402
@@ -33,6 +34,12 @@ def cal(monkeypatch):
 
     monkeypatch.setattr(calendar_ics, "busy_strict", fake)
     return state
+
+
+@pytest.fixture(autouse=True)
+def campaign_on(monkeypatch):
+    """Bu fayldakı qiymətlər kampaniya qiymətidir; real tarixdən asılı olmasın."""
+    monkeypatch.setattr(money, "CAMPAIGN_END", date(2099, 1, 1))
 
 
 def at(day, hh, mm=0):
@@ -324,6 +331,28 @@ def test_confirm_after_receipt_creates_shoot_with_deposit(api, crm_env):
     assert crm_env.tg("editMessageText")[-1]["text"].startswith("✅ Təsdiqləndi")
     assert callback(api, f"b:{hold_id}:c").json()["result"] == "resolved"  # təkrar basma
     assert crm_env.tg("answerCallbackQuery")[-1]["text"] == "artıq həll olunub"
+
+
+def test_confirm_after_campaign_keeps_quoted_price(api, crm_env, monkeypatch):
+    """Müştəriyə 100 AZN deyilib; kampaniya təsdiqdən əvvəl bitsə də çəkiliş 100 AZN-lə yazılır."""
+    _, conv_id = wa_ready()
+    crm_env.gemini(booking_reply())
+    bot.handle(conv_id)
+    monkeypatch.setattr(money, "CAMPAIGN_END", date(2000, 1, 1))
+    assert callback(api, f"b:{one(BookingHold).id}:c").json()["result"] == "confirmed"
+    s = one(Shoot)
+    assert s.campaign and s.total == 10000 and s.deposit_expected == 5000
+
+
+def test_confirm_normal_price_stays_normal(api, crm_env, monkeypatch):
+    monkeypatch.setattr(money, "CAMPAIGN_END", date(2000, 1, 1))
+    _, conv_id = wa_ready()
+    crm_env.gemini(booking_reply())
+    bot.handle(conv_id)
+    assert one(BookingHold).total == 15000
+    assert callback(api, f"b:{one(BookingHold).id}:c").json()["result"] == "confirmed"
+    s = one(Shoot)
+    assert not s.campaign and s.total == 15000
 
 
 def test_confirm_without_receipt_has_no_deposit(api, crm_env):

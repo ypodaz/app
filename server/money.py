@@ -13,7 +13,8 @@ AZN = 100
 # Studiyada operatorlu çəkiliş saatı 1 kamera 50, 2 kamera 100, 3 kamera 150 AZN (montaj ayrıca); Reels paketi 100 AZN-ə 5 Reels
 # (sahibkar, 2026-11-29: 10 Reels 150 variantı çıxarıldı, hamıya 5 Reels 100).
 # Kampaniya qiymətinə keşbek yazılmır.
-CAMPAIGN_END = date(2026, 12, 29)
+# Sahibkar 2026-12-23-də vaxtından əvvəl bağladı (29.12 idi).
+CAMPAIGN_END = date(2026, 12, 22)
 CAMPAIGN_PER_HOUR = {1: 50 * AZN, 2: 100 * AZN, 3: 150 * AZN}
 CAMPAIGN_REELS = 5
 CAMPAIGN_REELS_PACK = 100 * AZN

@@ -3,10 +3,11 @@ from test_auth import admin_token, api, bearer  # noqa: F401,I001  (env-i əvvə
 from crm_helpers import crm_env, jreply, mk_conv  # noqa: F401,I001
 
 import json  # noqa: E402
-from datetime import timedelta  # noqa: E402
+from datetime import date, timedelta  # noqa: E402
 
 import pytest  # noqa: E402
 
+import money  # noqa: E402
 from crm import bot, conf, outreach, turns  # noqa: E402
 from db import SessionLocal, now  # noqa: E402
 from models import WaConversation, WaMessage  # noqa: E402
@@ -17,6 +18,7 @@ CAMP = "Salam, Aysel xanım! Necəsiniz?\nDekabrın 29-dək 5 hazır Reels 150 y
 @pytest.fixture()
 def old_customer(api, crm_env, monkeypatch):  # noqa: F811
     monkeypatch.setattr(turns, "is_night", lambda t: False)
+    monkeypatch.setattr(money, "CAMPAIGN_END", date(2099, 1, 1))  # real tarixdən asılı olmasın
     with SessionLocal() as db:
         conf.put(db, "bot_mode", "new_auto")
         conf.put(db, outreach.LIST_KEY, json.dumps([{"text": "Başqa mətn, başqa müştəri üçün yazılıb, uyğun gəlməməlidir"},
@@ -73,6 +75,21 @@ def test_next_turn_still_auto_until_owner_writes(old_customer):
         db.commit()
         assert outreach.active(db, "wa", conv_id) is None
         assert not bot.auto_reply(db, db.get(WaConversation, conv_id))
+
+
+def test_campaign_over_no_old_offer(old_customer, monkeypatch):
+    """Kampaniya bitib: köhnə təklif təlimata düşmür, köhnə müştəriyə cavab sahibkarın təsdiqini gözləyir."""
+    conv_id = conv_after(CAMP)
+    with SessionLocal() as db:
+        outreach.mark(db, "wa", conv_id, 1)  # söhbət kampaniya vaxtı tanınmışdı
+        db.commit()
+    monkeypatch.setattr(money, "CAMPAIGN_END", date(2000, 1, 1))
+    old_customer.gemini(jreply("Bunu komandamız sizə dəqiqləşdirəcək."))
+    assert bot.handle(conv_id) == "draft"
+    assert old_customer.kapso() == []
+    assert "KAMPANİYA MESAJININ DAVAMI" not in old_customer.gemini_calls[-1][0]
+    with SessionLocal() as db:
+        assert outreach.find(db, CAMP) is None and outreach.active(db, "wa", conv_id) is None
 
 
 def test_unknown_text_keeps_old_rule_draft(old_customer):
