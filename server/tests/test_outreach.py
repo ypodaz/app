@@ -53,7 +53,7 @@ def test_campaign_reply_sent_by_bot_without_intro(old_customer):
     assert len(old_customer.kapso()) == 1
     system = old_customer.gemini_calls[-1][0]
     assert "KAMPANİYA MESAJININ DAVAMI" in system and "təhvili soruşma" in system and "5 Reels 100 ₼" in system
-    assert "sənin ilk mesajındır: xeyr" in system
+    assert "Sənin ilk mesajın: xeyr" in system
     with SessionLocal() as db:
         assert db.get(WaConversation, conv_id).mode == "bot"
         assert outreach.active(db, "wa", conv_id)["offer"] == "5 Reels 100 ₼"
@@ -118,6 +118,6 @@ def test_instagram_campaign_reply_auto_without_intro(api, net, crm_env, monkeypa
     [it] = items()
     assert it.status == "sent"
     system = crm_env.gemini_calls[-1][0]
-    assert "KAMPANİYA MESAJININ DAVAMI" in system and "sənin ilk mesajındır: xeyr" in system
+    assert "KAMPANİYA MESAJININ DAVAMI" in system and "Sənin ilk mesajın: xeyr" in system
     with SessionLocal() as db:
         assert social_inbox.ig_mode(db, "555") == "bot" and outreach.active(db, "ig", "555")

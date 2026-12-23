@@ -71,7 +71,7 @@ def main() -> None:
                 continue
             chars_in += len(prompt) + len(people.CARD_SYSTEM)
             chars_out += len(text)
-            people.upsert(db, b, card, settings.OPENAI_FALLBACK_MODEL if a.openai else None)
+            people.upsert(db, b, card, settings.OPENAI_FALLBACK_MODEL if a.openai else out.get("model"))
             db.commit()
             done += 1
             if done % 10 == 0:

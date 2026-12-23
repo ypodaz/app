@@ -268,3 +268,88 @@ def test_primary_timeout_is_short_and_falls_back(monkeypatch):
     out = ai.generate("sys", [{"role": "user", "parts": [{"text": "salam"}]}])
     assert ai.text_of(out["content"]) == "ok"
     assert calls == [(True, ai.PRIMARY_TIMEOUT), (False, 60)] and ai.PRIMARY_TIMEOUT == 20
+
+
+# --- Claude əsas model ---
+
+@pytest.fixture()
+def claude(monkeypatch):
+    """Claude açarı var; `queue`-dəki cavablar növbə ilə qayıdır, digər ünvanlar (Gemini) 200 «gemini» yazır."""
+    import alerts
+    monkeypatch.setattr(settings, "ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test")
+    monkeypatch.setattr(ai.time, "sleep", lambda s: None)
+    calls, sent, queue = [], [], []
+    monkeypatch.setattr(alerts, "notify", lambda key, text, topic="server": sent.append((key, text)) or True)
+
+    def post(url, json=None, timeout=None, headers=None):
+        calls.append((url, json))
+        if url == ai.CLAUDE_API:
+            r = queue.pop(0)
+            if isinstance(r, Exception):
+                raise r
+            return r
+        return _r(200, {"candidates": [{"content": {"role": "model", "parts": [{"text": "gemini"}]}}]})
+    monkeypatch.setattr(ai.httpx, "post", post)
+    return calls, sent, queue
+
+
+def _claude_ok(text, stop="end_turn"):
+    return _r(200, {"model": "claude-x", "stop_reason": stop, "content": [{"type": "thinking", "thinking": ""},
+                                                                         {"type": "text", "text": text}],
+                    "usage": {"input_tokens": 10, "cache_creation_input_tokens": 5, "cache_read_input_tokens": 100,
+                              "output_tokens": 7}})
+
+
+ASK = [{"role": "user", "parts": [{"text": "salam"}]}, {"role": "model", "parts": [{"text": "buyurun"}]},
+       {"role": "user", "parts": [{"text": "qiymət?"}]}]
+
+
+def test_claude_answers_first_with_cached_prefix(claude):
+    calls, _, queue = claude
+    queue.append(_claude_ok('```json\n{"reply": "Salam"}\n```'))
+    out = ai.generate("qaydalar\n" + ai.CACHE_SPLIT + "sabah 12:00", ASK, json_mode=True)
+    assert ai.text_of(out["content"]) == '{"reply": "Salam"}' and out["usage"] == (115, 7) and out["model"] == "claude-x"
+    (url, body), = calls  # Gemini-yə sorğu getmir
+    assert [m["role"] for m in body["messages"]] == ["user", "assistant", "user"]
+    assert body["system"][0]["text"] == "qaydalar\n" + ai.CACHE_SPLIT and "cache_control" in body["system"][0]
+    assert body["system"][1] == {"type": "text", "text": "sabah 12:00"} and body["model"] == settings.CLAUDE_MODEL
+
+
+def test_bot_prompt_cached_part_is_same_for_everyone():
+    """Keş işləsin: dəyişən hissələr (saatlar, müştəri, vaxt) CACHE_SPLIT-dən sonradır."""
+    from crm import bot_prompt
+    kw = dict(prices="P", faqs="F")
+    a = bot_prompt.render(free_slots="s1", now="n1", first_message="bəli", lead="l1", customer="c1", **kw)
+    b = bot_prompt.render(free_slots="s2", now="n2", first_message="xeyr", lead="l2", customer="c2", **kw)
+    assert a != b and a.count(ai.CACHE_SPLIT) == 1 and a.split(ai.CACHE_SPLIT)[0] == b.split(ai.CACHE_SPLIT)[0]
+
+
+@pytest.mark.parametrize("first", [_r(529), ai.httpx.ConnectError("qırıldı")])
+def test_claude_temporary_error_is_retried_once(claude, first):
+    calls, sent, queue = claude
+    queue += [first, _claude_ok("Salam")]
+    assert ai.text_of(ai.generate("s", ASK)["content"]) == "Salam"
+    assert len(calls) == 2 and not sent
+
+
+@pytest.mark.parametrize("bad, alert", [
+    ([_r(400, {"error": {"message": "Your credit balance is too low"}})], True),
+    ([_r(401, {"error": {"message": "invalid x-api-key"}})], True),
+    ([_r(400, {"error": {"message": "başqa xəta"}})], False),
+    ([_r(529), _r(529)], False),
+    ([ai.httpx.ConnectError("qırıldı"), ai.httpx.ReadTimeout("gec")], False),
+    ([_claude_ok("yarımçıq", stop="refusal")], False),
+])
+def test_claude_failure_goes_to_gemini(claude, bad, alert):
+    calls, sent, queue = claude
+    queue += bad
+    assert ai.text_of(ai.generate("s", ASK)["content"]) == "gemini"
+    assert [k for k, _ in sent] == (["claude-balance"] if alert else []) and "test" not in str(sent)
+
+
+def test_tools_and_audio_skip_claude(claude):
+    calls, _, _ = claude
+    ai.generate("s", ASK, tools=[{"name": "t"}])
+    ai.generate("s", [{"role": "user", "parts": [{"inlineData": {"mimeType": "audio/ogg", "data": "AA"}}]}])
+    assert len(calls) == 2 and not any(u == ai.CLAUDE_API for u, _ in calls)

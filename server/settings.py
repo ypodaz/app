@@ -31,7 +31,10 @@ APP_URL = os.environ.get("APP_URL", "http://localhost:5173/app/")
 ADMIN_LOGIN = os.environ.get("ADMIN_LOGIN", "")
 ADMIN_PASSWORD_HASH = os.environ.get("ADMIN_PASSWORD_HASH", "")
 
-# Faza 2: AI (Gemini) və Web Push
+# Faza 2: AI və Web Push
+# Claude: açar varsa bütün mətn cavablarını o yazır, alınmasa Gemini, sonra OpenAI. Səs, şəkil və admin köməkçisi Gemini-dədir
+ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
+CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "claude-sonnet-5-6")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
 # əsas model yüklənəndə (503) və ya əlaqə kəsiləndə eyni sorğu bu Gemini modelinə gedir, sonra OpenAI-a

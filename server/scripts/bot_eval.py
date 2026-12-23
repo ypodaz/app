@@ -2,7 +2,7 @@
 
     cd server && .venv/bin/python scripts/bot_eval.py [--ids 3,7,12-15 | --full] [--limit N] [--mock] [--out fayl.md]
 
-Real rejimdə Gemini açarı settings-dən gəlir (canlı botla eyni balans!), sorğular arasında 1 saniyə gözlənir; 402, 429
+Real rejimdə Claude açarı (yoxdursa Gemini) settings-dən gəlir (canlı botla eyni balans!), sorğular arasında 1 saniyə gözlənir; 402, 429
 və ya 403 olarsa dayanır və bunu fayla yazır. Tam qaçış (~86 sorğu, ~$0.8) yalnız `--full` ilə; adi halda dəyişikliyə
 aid ssenarilər `--ids` ilə seçilir. Başlamazdan əvvəl təxmini xərc çap olunur. `--mock` saxta modeldir (testlər üçün). Ssenarilər `/api/admin/bot/test` ilə eyni `bot.simulate`
 funksiyası ilə işlənir; baza müvəqqəti yaddaşdadır (FAQ boş, canlı baza oxunmur).
@@ -30,6 +30,7 @@ CRM_DIR = Path.home() / "Claude Projects/Biznes CRM"
 SCENARIOS = CRM_DIR / "tapsiriqlar/bot-ssenariler.json"
 OUT = CRM_DIR / "bot-sinaq.md"
 USD_PER_SCENARIO = 0.009  # təxmini: ~10.5k input × $0.75/1M + ~300 output × $3.75/1M (gemini-3.8-flash, 2026-11)
+USD_PER_SCENARIO_CLAUDE = 0.007  # ölçülüb 2026-12-23: claude-sonnet-5-6, təlimat keşdən oxunanda (ilk sorğu ~$0.07)
 USD_PER_SCENARIO_OPENAI = 0.0011  # ölçülüb 2026-11-13: 86 ssenari ≈ 771k input + 22k output (gpt-6-luna $0.10/$0.50)
 STOP_CODES = (402, 403, 429)  # 402: balans bitib
 
@@ -163,28 +164,30 @@ def main(argv: list[str] | None = None) -> int:
 
     data = json.loads(args.scenarios.read_text(encoding="utf-8"))
     scenarios = data["scenarios"]
+    model, usd = ((settings.OPENAI_FALLBACK_MODEL, USD_PER_SCENARIO_OPENAI) if args.openai else
+                  (settings.CLAUDE_MODEL, USD_PER_SCENARIO_CLAUDE) if settings.ANTHROPIC_API_KEY else
+                  (settings.GEMINI_MODEL, USD_PER_SCENARIO))
     if args.ids:
         want = parse_ids(args.ids)
         scenarios = [s for s in scenarios if s["id"] in want]
     elif not (args.full or args.limit or args.mock):
-        print(f"Tam qaçış {len(scenarios)} sorğudur (~${len(scenarios) * USD_PER_SCENARIO:.2f}). "
+        print(f"Tam qaçış {len(scenarios)} sorğudur (~${len(scenarios) * usd:.2f}). "
               "Dəyişikliyə aid ssenariləri --ids ilə seçin və ya --full yazın.")
         return 2
     scenarios = scenarios[:args.limit] if args.limit else scenarios
     if not args.mock:
-        print(f"{len(scenarios)} ssenari, təxmini xərc "
-              f"~${len(scenarios) * (USD_PER_SCENARIO_OPENAI if args.openai else USD_PER_SCENARIO):.2f}")
+        print(f"{len(scenarios)} ssenari, {model}, təxmini xərc ~${len(scenarios) * usd:.2f}")
     global_bad = data.get("global_must_not_contain", [])
     engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine)
-    if not args.mock and not settings.GEMINI_API_KEY:
-        print("GEMINI_API_KEY yoxdur")
+    if not args.mock and not (settings.ANTHROPIC_API_KEY or settings.GEMINI_API_KEY):
+        print("ANTHROPIC_API_KEY və GEMINI_API_KEY yoxdur")
         return 2
     orig_generate, orig_post = ai.generate, ai.httpx.post
     ai.generate = mock_generate if args.mock else _openai_generate if args.openai else orig_generate
     ai.httpx.post = orig_post if args.mock else _track_status(orig_post)
     try:
-        return run(args, scenarios, data, global_bad, engine)
+        return run(args, scenarios, data, global_bad, engine, model)
     finally:  # testlərdə sızmasın
         ai.generate, ai.httpx.post = orig_generate, orig_post
         if args.openai:
@@ -192,7 +195,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"OpenAI: {i} input + {o} output token")
 
 
-def run(args, scenarios, data, global_bad, engine) -> int:
+def run(args, scenarios, data, global_bad, engine, model) -> int:
 
     rows, passed, stopped = [], 0, None
     with sessionmaker(engine)() as db:
@@ -217,7 +220,7 @@ def run(args, scenarios, data, global_bad, engine) -> int:
 
     done = len(rows)
     lines = [f"# Bot sınağı (prompt v{bot_prompt.VERSION})", "",
-             f"Tarix: {datetime.now():%Y-%m-%d %H:%M}. Model: {'saxta (--mock)' if args.mock else settings.OPENAI_FALLBACK_MODEL if args.openai else settings.GEMINI_MODEL}. "
+             f"Tarix: {datetime.now():%Y-%m-%d %H:%M}. Model: {'saxta (--mock)' if args.mock else model}. "
              f"Ssenari: {done}/{len(data['scenarios'])}.", ""]
     if stopped:
         lines += [f"**⚠ {stopped}.**", ""]

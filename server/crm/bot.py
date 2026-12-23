@@ -249,9 +249,9 @@ def contents_from(history: list[tuple[str, str]]) -> list[dict]:
 
 
 def converse(system: str, contents: list[dict]) -> tuple[dict, tuple[int, int], str | None]:
-    """Gemini-yə sual verir. Cavab oxunmursa və ya filtrə düşürsə bir dəfə yenidən soruşur.
+    """AI-a sual verir. Cavab oxunmursa və ya filtrə düşürsə bir dəfə yenidən soruşur.
     Qaytarır: (nəticə, (tokens_in, tokens_out), filtr_səbəbi). Səbəb None deyilsə cavab göndərilməməlidir.
-    AiError qalxa bilər (Gemini xətası və ya iki dəfə oxunmayan cavab)."""
+    AiError qalxa bilər (AI xətası və ya iki dəfə oxunmayan cavab)."""
     used = [0, 0]
     note = ""
     res, problem = None, None

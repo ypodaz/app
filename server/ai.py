@@ -1,4 +1,4 @@
-"""Gemini ilə əlaqə: müştərinin AI dəstəkçisi və adminin səsli köməkçisi.
+"""AI ilə əlaqə: müştərinin AI dəstəkçisi və adminin səsli köməkçisi. Mətni Claude yazır, ehtiyat Gemini və OpenAI-dır.
 
 Müştəri AI-ı heç nəyi dəyişə bilmir (aləti yoxdur). Admin köməkçisi oxuyan alətləri özü işlədir,
 yazan əməliyyatları isə yalnız TƏKLİF edir: admin ekranda «Təsdiqlə» basanda mövcud API çağırılır.
@@ -23,6 +23,9 @@ from views import BAKU, baku_today, payment_line
 
 API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 OPENAI_API = "https://api.openai.com/v1/chat/completions"
+CLAUDE_API = "https://api.anthropic.com/v1/messages"
+CLAUDE_RETRY = (429, 500, 502, 503, 504, 529)  # müvəqqəti: bir dəfə təkrar, sonra Gemini
+CACHE_SPLIT = "## Bu söhbət\n"  # bot təlimatında bura qədər hamı üçün eynidir: Claude keşdən ucuz oxuyur
 FALLBACK_STATUS = (402, 429, 500, 502, 503, 504)  # balans, limit, Google tərəfində xəta
 PRIMARY_TIMEOUT = 20  # san: əsas model bu müddətdə cavab verməsə ehtiyat Gemini modelinə keçilir
 RETRY_STATUS = (429, 500, 502, 503, 504)  # model yüklənib: əvvəl ehtiyat Gemini modeli (402 balansdır, kömək etməz)
@@ -77,11 +80,16 @@ def remaining(db: DB, subject: str, daily: int) -> int:
     return max(0, daily - (used or 0))
 
 
-# --- Gemini ---
+# --- Claude, Gemini, OpenAI ---
 
 def generate(system: str, contents: list[dict], tools: list[dict] | None = None, max_tokens: int = 900,
              json_mode: bool = False) -> dict:
-    """Bir generateContent çağırışı. Cavab: {"content": ..., "usage": (in, out)}. json_mode: cavab JSON olsun."""
+    """Bir AI çağırışı (Gemini formatında). Cavab: {"content": ..., "usage": (in, out)}. json_mode: cavab JSON olsun.
+    Claude açarı varsa mətni əvvəl o yazır; səs, şəkil və alətli sorğu birbaşa Gemini-yə gedir."""
+    if settings.ANTHROPIC_API_KEY and not tools:
+        out = _claude(system, contents, max_tokens, json_mode)
+        if out:
+            return out
     body = {"systemInstruction": {"parts": [{"text": system}]}, "contents": contents,
             "generationConfig": {"maxOutputTokens": max_tokens, "temperature": 0.4,
                                  "thinkingConfig": {"thinkingLevel": "low"}}}  # sürət: 4–5 san
@@ -130,6 +138,55 @@ def generate(system: str, contents: list[dict], tools: list[dict] | None = None,
     u = data.get("usageMetadata", {})
     return {"content": cands[0]["content"],
             "usage": (u.get("promptTokenCount", 0), u.get("candidatesTokenCount", 0) + u.get("thoughtsTokenCount", 0))}
+
+
+def _claude(system: str, contents: list[dict], max_tokens: int, json_mode: bool) -> dict | None:
+    """Əsas model. Cavab Gemini formatında qaytarılır. Mətndən başqa hissə varsa və ya alınmasa None: Gemini davam edir."""
+    msgs = []
+    for c in contents:
+        parts = c.get("parts", [])
+        if any(set(p) - {"text", "thought", "thoughtSignature"} for p in parts):
+            return None
+        msgs.append({"role": "assistant" if c.get("role") == "model" else "user",
+                     "content": "".join(p.get("text", "") for p in parts if not p.get("thought"))})
+    head, sep, tail = system.partition(CACHE_SPLIT)
+    body = {"model": settings.CLAUDE_MODEL, "messages": msgs, "output_config": {"effort": "low"},
+            "max_tokens": max_tokens + 3000,  # düşünmə tokenləri də bu limitə daxildir
+            "fallbacks": "default",  # model cavabdan imtina etsə Anthropic özü başqa Claude modelinə verir
+            "system": [{"type": "text", "text": head + sep, "cache_control": {"type": "ephemeral", "ttl": "1h"}},
+                       {"type": "text", "text": tail}] if sep else system}
+    headers = {"x-api-key": settings.ANTHROPIC_API_KEY, "anthropic-version": "2026-10-21",
+               "anthropic-beta": "server-side-fallback-2026-07-01"}
+    try:
+        try:
+            r = httpx.post(CLAUDE_API, json=body, timeout=30, headers=headers)  # adətən 3–9 san
+        except httpx.HTTPError:
+            r = None
+        if r is None or r.status_code in CLAUDE_RETRY:  # əlaqə qırıldı və ya müvəqqəti xəta: bir dəfə təkrar
+            time.sleep(2)
+            r = httpx.post(CLAUDE_API, json=body, timeout=30, headers=headers)
+        data = r.json()
+    except (httpx.HTTPError, ValueError):
+        log.warning("Claude cavab vermədi: əlaqə xətası")
+        return None
+    if r.status_code != 200:
+        err = (data.get("error") or {}).get("message", "")
+        log.warning("Claude cavab vermədi: HTTP %s %s", r.status_code, err[:200])
+        if r.status_code in (401, 402, 403) or "credit balance" in err:  # özü düzəlməz: sahibkar bilsin
+            alerts.notify("claude-balance", topic="action", text=(
+                f"Claude cavab vermir (HTTP {r.status_code}): balans bitib və ya açar işləmir. Bot ehtiyat modelə keçir. "
+                "Balans: https://platform.claude.com → Billing"))
+        return None
+    text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text").strip()
+    if json_mode and "{" in text:  # ```json hasarı və ətrafdakı söz atılır
+        text = text[text.find("{"):text.rfind("}") + 1]
+    if not text or data.get("stop_reason") not in ("end_turn", "max_tokens"):
+        log.warning("Claude cavabı yararsızdır (%s)", data.get("stop_reason"))
+        return None
+    u = data.get("usage") or {}
+    return {"content": {"role": "model", "parts": [{"text": text}]}, "model": data.get("model"),
+            "usage": (u.get("input_tokens", 0) + (u.get("cache_creation_input_tokens") or 0)
+                      + (u.get("cache_read_input_tokens") or 0), u.get("output_tokens", 0))}
 
 
 def _openai(system: str, contents: list[dict], max_tokens: int, json_mode: bool, why: str) -> dict | None:
